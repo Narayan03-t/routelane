@@ -1,5 +1,8 @@
 # Smart Payment Orchestration System
 
+<img width="1204" height="912" alt="Screenshot 2026-04-06 235049" src="https://github.com/user-attachments/assets/bf68d798-6336-411a-bbe3-468c2155b01a" />
+
+
 A portfolio-grade payment backend and analytics dashboard that simulates how a modern payment orchestration platform routes, retries, protects, and observes transactions.
 
 ## Why this project matters
