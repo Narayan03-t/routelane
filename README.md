@@ -1,9 +1,6 @@
-# Smart Payment Orchestration System
+# Routelane — Payment Orchestration Platform
 
-<img width="1204" height="912" alt="Screenshot 2026-04-06 235049" src="https://github.com/user-attachments/assets/bf68d798-6336-411a-bbe3-468c2155b01a" />
-
-
-A portfolio-grade payment backend and analytics dashboard that simulates how a modern payment orchestration platform routes, retries, protects, and observes transactions.
+A portfolio-grade, multi-merchant payment backend and fintech dashboard that routes, retries, protects, and observes transactions across payment gateways.
 
 ## Why this project matters
 
@@ -87,7 +84,7 @@ For any recruiter or engineer in the fintech space, this demonstrates backend fu
 ## Folder Structure
 
 ```text
-payment-orchestrator/
+routelane/
 ├── src/
 │   ├── controllers/
 │   ├── middleware/
@@ -108,8 +105,8 @@ payment-orchestrator/
 ### 1. Clone or open the project
 
 ```powershell
-git clone https://github.com/Narayan03-t/payment-orchestrator.git
-cd payment-orchestrator
+git clone https://github.com/Narayan03-t/routelane.git
+cd routelane
 ```
 
 ### 2. Install backend dependencies
@@ -177,15 +174,23 @@ http://localhost:5173
 
 ## API Documentation
 
-| Method | Endpoint | Description | Sample Request | Sample Response |
-|---|---|---|---|---|
-| GET | `/health` | Health check endpoint | None | `{ "status": "ok" }` |
-| POST | `/api/pay` | Initiate a payment through the orchestrator | `{ "amount": 1200, "method": "CARD" }` | `{ "transactionId": "...", "status": "SUCCESS", "gateway": "GatewayA", "attempts": [...], "message": "Payment processed successfully." }` |
-| GET | `/api/transaction/:transactionId` | Fetch one transaction by idempotency key | None | Full transaction document |
-| GET | `/api/transactions` | Fetch recent transactions | None | Array of transactions |
-| GET | `/api/transactions?status=SUCCESS` | Filter recent transactions by status | None | Filtered array |
-| GET | `/api/gateways` | Fetch current gateway success and latency stats | None | Array of gateway stat documents |
-| GET | `/api/logs` | View recent in-memory request logs | None | Array of log entries |
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| GET | `/health` | Public | Health check endpoint (`{ "status": "ok" }`) |
+| POST | `/api/auth/register` | Public | Register a merchant account, returns access JWT + `httpOnly` refresh cookie |
+| POST | `/api/auth/login` | Public (5/min per IP+email) | Authenticate merchant, returns access JWT + `httpOnly` refresh cookie |
+| POST | `/api/auth/refresh` | Refresh Cookie | Rotate refresh token and issue a new 15-min access JWT |
+| POST | `/api/auth/logout` | Refresh Cookie | Revoke refresh token and clear auth cookie |
+| POST | `/api/keys` | Bearer JWT | Create a `pk_test_...` / `pk_live_...` API key (secret shown once) |
+| GET | `/api/keys` | Bearer JWT | List merchant API keys (prefix, mode, status, lastUsedAt) |
+| POST | `/api/keys/:id/revoke` | Bearer JWT | Revoke an active API key |
+| POST | `/api/keys/:id/rotate` | Bearer JWT | Revoke old key and issue a replacement key |
+| POST | `/api/pay` | `X-API-Key` | Initiate a payment scoped to the key's merchant (10 req/min per API key) |
+| GET | `/api/transaction/:transactionId` | Bearer JWT | Fetch one merchant-owned transaction by `transactionId` |
+| GET | `/api/transactions/:id` | Bearer JWT | Fetch one merchant-owned transaction by `transactionId` or `_id` |
+| GET | `/api/transactions` | Bearer JWT | Fetch recent transactions for the logged-in merchant |
+| GET | `/api/gateways` | Bearer JWT | Fetch current gateway success and latency stats |
+| GET | `/api/logs` | Bearer JWT | View recent in-memory request logs with masked client IPs |
 
 ## Example Payment Request
 
@@ -246,33 +251,47 @@ That matters in real systems because networks retry, users double-click buttons,
 
 ## Analytics Dashboard
 
-The React frontend includes:
+The Routelane React frontend includes:
 
-- payment initiation form
-- transaction history with filters
-- gateway health cards
-- dashboard analytics with:
-  - total transactions
-  - success count
-  - failure count
-  - overall success rate
-  - gateway success-rate comparison bar chart
-  - latency comparison bar chart
-  - hourly success-rate trend line chart
+- **Overview**: KPI cards (total volume, success rate, avg latency, failed count), 24h success trend chart, and per-gateway comparison
+- **Gateway Health**: live healthy/degraded/down status per gateway
+- **Transactions**: searchable, filterable, paginated history with an attempt-trace side drawer
+- **Simulator**: test payment initiation plus live Chaos controls to force gateway failure or latency spikes
+- **API Keys & Auth**: merchant login/register, light/dark theme toggle, and one-click **Load demo data**
 
-## Security and Observability
+## Security, Authentication & Multi-Merchant Isolation
 
-- General API rate limit: 100 requests per 15 minutes per IP
-- Payment endpoint limit: 10 requests per minute per IP
-- Request and response logging with:
-  - method
-  - URL
-  - timestamp
-  - IP address
-  - status code
-  - response time
+### Authentication Flow
 
-These are the kinds of non-functional details that make a backend feel production-aware instead of toy-like.
+```mermaid
+sequenceDiagram
+    participant C as Dashboard (React)
+    participant API as Express API
+    participant DB as MongoDB
+
+    C->>API: POST /api/auth/login (email, password)
+    API->>DB: Lookup Merchant + bcrypt.compare(cost 12)
+    API->>DB: Store SHA-256(refreshToken) in RefreshToken
+    API-->>C: 200 { accessToken (15m) } + Set-Cookie (httpOnly refreshToken)
+    C->>API: GET /api/transactions (Authorization: Bearer accessToken)
+    API-->>C: 200 [merchant-scoped transactions]
+    Note over C,API: On 401 expiry, authFetch calls /api/auth/refresh
+    C->>API: POST /api/auth/refresh (httpOnly cookie)
+    API->>DB: Verify & revoke old token, store rotated token
+    API-->>C: 200 { new accessToken } + rotated Set-Cookie
+```
+
+### Threat Model
+
+| Threat | Mitigation |
+|---|---|
+| Credential stuffing / brute-force login | `loginLimiter` (5 req/min per IP+email), bcrypt cost 12, generic `"Invalid credentials."` response to block user enumeration |
+| Stolen JWT via XSS | 15-minute short-lived access JWT kept in memory only; refresh token stored in `httpOnly`, `SameSite=Lax`, `Secure` (prod) cookie |
+| Refresh token replay | Refresh token rotation in MongoDB (`RefreshToken` SHA-256 hash); reuse of a revoked token invalidates all active sessions for that merchant |
+| Database leak exposing API keys | API keys (`pk_test_<32 random bytes>`) are hashed with SHA-256; only `keyPrefix` + `keyHash` are persisted and compared with `crypto.timingSafeEqual` |
+| Cross-tenant IDOR / data leakage | `Transaction` and `ApiKey` queries filter by `merchantId`; compound unique index `(merchantId, transactionId)` isolates idempotency per merchant |
+| Abuse of `/api/pay` | Per-API-key rate limit (10 req/min), general IP limiter (500 req/15 min), `16kb` JSON body cap, strict `CORS_ORIGIN` allowlist, `helmet` headers |
+| Sensitive data / stack trace leakage | Centralized error handler returns generic messages; `passwordHash` and `keyHash` excluded from JSON serialization; `/api/logs` and `AuditLog` mask client IPs (`a.b.x.x`) |
 
 why the project is directly relevant to modern payment platforms
 

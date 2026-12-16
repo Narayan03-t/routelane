@@ -1,3 +1,5 @@
+const { maskIp } = require("../utils/ipMask");
+
 const requestLogs = [];
 
 const logger = (request, response, next) => {
@@ -8,7 +10,7 @@ const logger = (request, response, next) => {
       method: request.method,
       url: request.originalUrl,
       timestamp: new Date().toISOString(),
-      ip: request.ip,
+      ip: maskIp(request.ip),
       statusCode: response.statusCode,
       responseTimeMs: Date.now() - startTime,
     };

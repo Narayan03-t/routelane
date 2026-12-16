@@ -1,8 +1,8 @@
-# System Design Deep Dive
+# Routelane — System Design Deep Dive
 
 ## Overview
 
-The Smart Payment Orchestration System models a simplified payment platform where a single payment request can be routed through multiple gateways based on historical performance.
+Routelane models a multi-merchant payment orchestration platform where incoming payment requests are routed dynamically across multiple gateways based on historical reliability and latency.
 
 The main design goals are:
 
@@ -348,3 +348,32 @@ This system is intentionally small, but the architecture reflects real payment-p
 - learning from historical gateway behavior
 
 That is what makes payment orchestration interesting and why the project is directly relevant to modern payment platforms.
+
+## Authentication & Multi-Merchant Architecture
+
+### Auth & API Key Flow
+
+```mermaid
+flowchart TD
+    M[Merchant Dashboard] -->|POST /api/auth/login| Auth[Auth Controller]
+    Auth -->|Verify bcrypt cost 12| MDB[(Merchant Collection)]
+    Auth -->|15m JWT in memory + httpOnly rotated Refresh Cookie| M
+    M -->|Bearer JWT| Keys[API Key Endpoints /api/keys]
+    Keys -->|SHA-256 hash + 16-char prefix| KDB[(ApiKey Collection)]
+    S[Merchant Backend] -->|X-API-Key: pk_test_...| Pay[POST /api/pay]
+    Pay -->|Prefix lookup + timingSafeEqual + active check| KDB
+    Pay -->|Scoped by merchantId| Orch[Orchestrator]
+    Orch -->|Compound unique: merchantId + transactionId| TDB[(Transaction Collection)]
+```
+
+### Threat Model
+
+| Threat | Mitigation |
+|---|---|
+| User enumeration on login | Uniform `"Invalid credentials."` response for missing email or wrong password + IP+email rate limit (5/min) |
+| Long-lived token theft | 15m access JWT in memory + 7d `httpOnly` cookie rotated on every `/api/auth/refresh` with reuse detection |
+| API key compromise from DB dump | Keys generated with `crypto.randomBytes(32)`, persisted only as SHA-256 digest + 16-char prefix, verified via `crypto.timingSafeEqual` |
+| Cross-merchant data access (IDOR) | Every `/api/transactions`, `/api/transaction`, and `/api/keys` query scopes strictly on `request.merchant.id` |
+| Cross-merchant idempotency collision | Unique index changed to `(merchantId, transactionId)` so independent merchants can safely reuse identical order IDs |
+| Unauthenticated observability leakage | `/api/logs` and `/api/gateways` require JWT; client IPs are masked (`a.b.x.x`) in request logs and `AuditLog` |
+| Missing security config at startup | `server.js` fails fast if `MONGO_URI`, `JWT_SECRET`, or `JWT_REFRESH_SECRET` is unset |
