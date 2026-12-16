@@ -2,6 +2,12 @@
 
 A portfolio-grade, multi-merchant payment backend and fintech dashboard that routes, retries, protects, and observes transactions across payment gateways.
 
+<img width="1917" height="813" alt="Screenshot 2026-12-16 055829" src="https://github.com/user-attachments/assets/2f662d47-3748-4a07-ba4f-dc4e8a117b58" />
+
+<img width="1917" height="807" alt="image" src="https://github.com/user-attachments/assets/571f5f70-191d-477e-9723-c5422fb55bdc" />
+
+<img width="1010" height="498" alt="image" src="https://github.com/user-attachments/assets/b0b17e4e-ba3b-4d89-ba54-b8b79c165894" />
+
 ## Why this project matters
 
 This project models the kind of engineering tradeoffs that matter in real payment systems:
